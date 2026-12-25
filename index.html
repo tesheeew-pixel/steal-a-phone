@@ -1,0 +1,862 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#101b2c">
+<title>STEAL A PHONE ONLINE</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;overflow:hidden;background:#9bd8ff;font-family:Arial;color:white;touch-action:none}
+canvas{display:block}
+#ui{position:fixed;inset:0;pointer-events:none}
+.panel{background:linear-gradient(145deg,#17263bef,#101b30ef);border:1px solid #ffffff25;border-radius:15px;padding:10px 14px;box-shadow:0 5px 20px #0005}
+.top{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px}
+.money{font-size:22px;font-weight:900;color:#75ff9a}
+.small{font-size:10px;color:#aabbd0;margin-top:3px}
+#status{position:absolute;top:88px;left:50%;transform:translateX(-50%);background:#101b30ef;border:1px solid #ffffff25;padding:10px 18px;border-radius:12px;font-weight:bold;font-size:13px;white-space:nowrap;opacity:0;transition:.2s}
+#status.show{opacity:1}
+#bottom{position:absolute;bottom:15px;left:14px;right:14px;display:flex;align-items:end;justify-content:space-between}
+#joy{width:112px;height:112px;background:#ffffff25;border:2px solid #ffffff60;border-radius:50%;position:relative;pointer-events:auto;box-shadow:0 4px 20px #0003}
+#stick{width:46px;height:46px;border-radius:50%;background:#ffffffbd;position:absolute;left:31px;top:31px;box-shadow:0 3px 12px #0005}
+.actions{display:flex;gap:8px;pointer-events:auto}
+.action{width:72px;height:67px;border:1px solid #ffffff30;border-radius:15px;color:white;font-weight:900;font-size:11px;background:#253c59;box-shadow:0 5px 14px #0005}
+.action b{display:block;font-size:23px;margin-bottom:3px}
+#buy{background:#159d61}
+#take{background:#b36b25}
+#lock{background:#3868b9}
+#hint{position:absolute;bottom:137px;left:50%;transform:translateX(-50%);background:#14233bd9;padding:8px 13px;border-radius:10px;font-size:11px;white-space:nowrap}
+#loading{position:fixed;inset:0;z-index:5;background:#13243a;display:grid;place-items:center;font-size:28px;font-weight:900;text-align:center;padding:20px}
+#loading span{color:#ffd75a}
+#online{font-size:12px;font-weight:bold;color:#75ff9a}
+@media(max-width:390px){
+ .panel{padding:8px 10px}
+ .money{font-size:18px}
+ .action{width:62px;height:62px;font-size:10px}
+ .actions{gap:5px}
+ #joy{width:100px;height:100px}
+ #stick{left:27px;top:27px}
+}
+</style>
+</head>
+<body>
+<div id="loading">📱 STEAL A <span>PHONE</span><br><small style="font-size:13px;color:#aabbd0">Подключение к онлайн-миру...</small></div>
+<div id="ui">
+ <div class="top">
+  <div class="panel"><div class="money" id="money">$500</div><div class="small">ТВОИ ДЕНЬГИ</div></div>
+  <div class="panel" style="text-align:right"><div id="income" style="font-size:19px;font-weight:900;color:#ffe36b">$0/s</div><div class="small">ДОХОД</div></div>
+  <div class="panel" style="text-align:right"><div id="online">Подключение...</div><div class="small">ОНЛАЙН</div></div>
+ </div>
+ <div id="status"></div>
+ <div id="hint">Подойди к конвейеру и купи телефон</div>
+ <div id="bottom">
+  <div id="joy"><div id="stick"></div></div>
+  <div class="actions">
+   <button class="action" id="buy"><b>🛒</b>КУПИТЬ</button>
+   <button class="action" id="take"><b>🥷</b>ВЗЯТЬ</button>
+   <button class="action" id="lock"><b>🔒</b>ЗАЩИТА</button>
+  </div>
+ </div>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {getAuth,signInAnonymously} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import {getDatabase,ref,set,onValue,onDisconnect,remove} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+
+// FIREBASE — ТВОЙ ПРОЕКТ STEAL AN EGG
+const firebaseConfig={
+ apiKey:"AIzaSyC8Af1akMGqCn-pKdJd_8SAmCgI7cJowtU",
+ authDomain:"steal-an-egg-7c016.firebaseapp.com",
+ databaseURL:"https://steal-an-egg-7c016-default-rtdb.europe-west1.firebasedatabase.app",
+ projectId:"steal-an-egg-7c016",
+ storageBucket:"steal-an-egg-7c016.firebasestorage.app",
+ messagingSenderId:"330088181285",
+ appId:"1:330088181285:web:3c8b9ee3b65103631599cc",
+ measurementId:"G-M22QMJQD94"
+};
+
+let db=null;
+let auth=null;
+let playerUid=null;
+let playerRef=null;
+let onlineReady=false;
+let networkTimer=0;
+let remotePlayers=new Map();
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9bd8ff);
+scene.fog=new THREE.Fog(0x9bd8ff,75,145);
+
+const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,200);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.2;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xe4f6ff,0x597c55,2.4));
+
+const sun=new THREE.DirectionalLight(0xfff1d5,3.5);
+sun.position.set(-25,38,25);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.left=-55;
+sun.shadow.camera.right=55;
+sun.shadow.camera.top=55;
+sun.shadow.camera.bottom=-55;
+sun.shadow.bias=-.00015;
+scene.add(sun);
+
+const fillLight=new THREE.DirectionalLight(0x8bcaff,.8);
+fillLight.position.set(25,15,-20);
+scene.add(fillLight);
+
+const M=(c,r=.75,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+
+const mats={
+ grass:M(0x65b94c),
+ road:M(0x38485c),
+ roadLine:M(0xf6d66b)
+};
+
+function addMesh(geo,material,x,y,z,group=scene){
+ const m=new THREE.Mesh(geo,material);
+ m.position.set(x,y,z);
+ m.castShadow=true;
+ m.receiveShadow=true;
+ group.add(m);
+ return m;
+}
+function block(x,y,z,w,h,d,color,group=scene){
+ return addMesh(new THREE.BoxGeometry(w,h,d),typeof color==='number'?M(color):color,x,y,z,group);
+}
+function sphere(x,y,z,r,color,group=scene){
+ return addMesh(new THREE.SphereGeometry(r,24,18),typeof color==='number'?M(color):color,x,y,z,group);
+}
+function cylinder(x,y,z,r,h,color,group=scene){
+ return addMesh(new THREE.CylinderGeometry(r,r,h,24),typeof color==='number'?M(color):color,x,y,z,group);
+}
+
+function label(text,color='#fff'){
+ const c=document.createElement('canvas');
+ c.width=512;c.height=128;
+ const ctx=c.getContext('2d');
+ ctx.fillStyle='rgba(12,24,43,.92)';
+ ctx.beginPath();
+ ctx.roundRect(5,5,502,118,22);
+ ctx.fill();
+ ctx.fillStyle=color;
+ ctx.font='bold 48px Arial';
+ ctx.textAlign='center';
+ ctx.textBaseline='middle';
+ ctx.fillText(text,256,64);
+ const texture=new THREE.CanvasTexture(c);
+ texture.colorSpace=THREE.SRGBColorSpace;
+ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true}));
+ s.scale.set(4.5,1.1,1);
+ return s;
+}
+
+// ОСТРОВ
+addMesh(new THREE.CylinderGeometry(43,39,3,80),M(0x426b4c),0,-2,0);
+const grass=addMesh(new THREE.CircleGeometry(43,80),mats.grass,0,-.46,0);
+grass.rotation.x=-Math.PI/2;
+
+for(let i=0;i<48;i++){
+ const a=i/48*Math.PI*2;
+ const x=Math.cos(a)*41,z=Math.sin(a)*41;
+ const rock=addMesh(new THREE.DodecahedronGeometry(2.4,1),M(i%2?0x71879a:0x536d83),x,-1.7,z);
+ rock.scale.set(1,.8,1);
+}
+
+// ДОРОГИ
+function road(x,z,w,d){
+ block(x,-.37,z,w,.16,d,mats.road);
+ if(w>d){
+  for(let i=-Math.floor(w/2)+1;i<Math.floor(w/2);i+=3){
+   block(x+i,-.275,z,.12,.02,.18,mats.roadLine);
+  }
+ }else{
+  for(let i=-Math.floor(d/2)+1;i<Math.floor(d/2);i+=3){
+   block(x,-.275,z+i,.18,.02,.12,mats.roadLine);
+  }
+ }
+}
+road(0,0,34,7);
+road(0,0,7,34);
+road(0,19,45,3);
+road(0,-19,45,3);
+road(19,0,3,45);
+road(-19,0,3,45);
+
+// РАСТИТЕЛЬНОСТЬ
+function tree(x,z,size=1){
+ cylinder(x,.35,z,.25*size,.9*size,0x765034);
+ const crown=sphere(x,1.25*size,z,.85*size,0x218b48);
+ crown.scale.set(1,1.25,1);
+ sphere(x-.35*size,1.5*size,z+.1*size,.52*size,0x35aa55);
+ sphere(x+.35*size,1.45*size,z-.15*size,.55*size,0x2d9d4c);
+}
+for(let x=-32;x<=32;x+=5){
+ if(Math.abs(x)>23){
+  tree(x,31,1.2);
+  tree(x,-31,1.2);
+ }
+}
+for(let z=-30;z<=30;z+=5){
+ if(Math.abs(z)>23){
+  tree(-31,z,1.1);
+  tree(31,z,1.1);
+ }
+}
+
+// ГОРЫ
+for(let i=0;i<22;i++){
+ const a=i/22*Math.PI*2;
+ const x=Math.cos(a)*49,z=Math.sin(a)*49;
+ const h=12+Math.random()*12;
+ const mountain=addMesh(new THREE.ConeGeometry(7+Math.random()*5,h,7),M(0x718ba0),x,3,z);
+ mountain.rotation.y=Math.random()*2;
+ addMesh(new THREE.ConeGeometry(2.2,4,7),M(0xf1f6fa),x,3+h*.34,z);
+}
+
+// ОБЛАКА
+const clouds=[];
+for(let i=0;i<15;i++){
+ const g=new THREE.Group();
+ scene.add(g);
+ const x=(Math.random()-.5)*100,z=(Math.random()-.5)*100;
+ for(let j=0;j<4;j++){
+  const p=sphere(x+j*.8,18+Math.random()*2,z,.9,0xffffff,g);
+  p.scale.set(1.5,.65,1);
+ }
+ clouds.push(g);
+}
+
+// КОНВЕЙЕР
+const belt=new THREE.Group();
+scene.add(belt);
+
+block(0,.1,0,29,.7,4.6,0x26374a,belt);
+block(0,.48,0,28.5,.16,3.8,0x1b2837,belt);
+block(0,.59,-2,29,.22,.24,0xf6bf35,belt);
+block(0,.59,2,29,.22,.24,0xf6bf35,belt);
+
+const beltLines=[];
+for(let x=-13;x<=13;x+=1.2){
+ const line=block(x,.59,0,.1,.06,3.7,0x778da0,belt);
+ beltLines.push(line);
+ cylinder(x,.05,-2,.25,.5,0x26374a,belt);
+ cylinder(x,.05,2,.25,.5,0x26374a,belt);
+}
+const beltLabel=label('PHONE MARKET','#ffe17a');
+beltLabel.position.set(0,3.5,-2.8);
+belt.add(beltLabel);
+
+for(const x of [-11,0,11]){
+ block(x,2.3,0,.25,3.4,5.1,0xf2bd3c);
+ block(x,4,0,1.2,.25,5.1,0xf2bd3c);
+ sphere(x,3.8,0,.2,0xffed9b);
+ const light=new THREE.PointLight(0xffd66b,1.2,8);
+ light.position.set(x,3.7,0);
+ scene.add(light);
+}
+
+// ТЕЛЕФОНЫ
+const phones=[
+ {name:'Кнопочный телефон',emoji:'📟',chance:40,cost:50,income:3,color:0x39424c,screen:0x6da9a7,rarity:'Обычный',cameras:1},
+ {name:'Старый смартфон',emoji:'📱',chance:25,cost:100,income:7,color:0x9aabb9,screen:0x65c9f5,rarity:'Необычный',cameras:1},
+ {name:'Современный смартфон',emoji:'📱',chance:15,cost:250,income:18,color:0x252b38,screen:0x387de9,rarity:'Редкий',cameras:2},
+ {name:'Игровой телефон',emoji:'🎮',chance:10,cost:500,income:38,color:0x252238,screen:0x9c48ed,rarity:'Эпический',cameras:3},
+ {name:'Премиум телефон',emoji:'💎',chance:6,cost:1200,income:90,color:0x22252c,screen:0x48e8dc,rarity:'Легендарный',cameras:3},
+ {name:'Алмазный телефон',emoji:'💠',chance:3,cost:3500,income:260,color:0x8c65c9,screen:0xc2a5ff,rarity:'Мифический',cameras:4},
+ {name:'Золотой телефон',emoji:'👑',chance:1,cost:12000,income:1000,color:0xffc52e,screen:0xffef9c,rarity:'Божественный',cameras:4}
+];
+
+function randomPhone(){
+ let n=Math.random()*100;
+ for(const f of phones){
+  n-=f.chance;
+  if(n<0)return f;
+ }
+ return phones[0];
+}
+
+function phoneModel(f){
+ const g=new THREE.Group();
+ const bodyMat=M(f.color,.24,.55);
+ const edgeMat=M(0x10151e,.2,.6);
+ const screenMat=new THREE.MeshStandardMaterial({
+  color:f.screen,roughness:.18,metalness:.15,
+  emissive:f.screen,emissiveIntensity:.28
+ });
+
+ block(0,.22,0,1.08,.15,1.9,0x929eaa,g);
+ block(0,.31,0,1,.13,1.82,bodyMat,g);
+ block(0,.39,0,.91,.025,1.68,0x080e18,g);
+ block(0,.408,0,.85,.018,1.58,screenMat,g);
+ block(0,.42,.73,.22,.015,.035,0x111827,g);
+ sphere(.2,.42,.73,.045,0x171b26,g);
+
+ const shineMat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.2});
+ const shine=block(-.25,.42,0,.035,.008,1.35,shineMat,g);
+ shine.rotation.y=-.12;
+
+ block(-.53,.3,.35,.035,.09,.28,0xc1c7d0,g);
+ block(.53,.3,.48,.035,.09,.22,0xc1c7d0,g);
+ block(.53,.3,.1,.035,.09,.16,0xc1c7d0,g);
+ block(-.25,.405,-.65,.43,.045,.48,edgeMat,g);
+
+ const count=f.cameras;
+ const positions=count===1?[[0,0]]:
+ count===2?[[-.11,.1],[.11,-.1]]:
+ count===3?[[-.12,.12],[.12,.12],[0,-.12]]:
+ [[-.12,.12],[.12,.12],[-.12,-.12],[.12,-.12]];
+
+ for(const [px,pz] of positions){
+  sphere(-.25+px,.44,-.65+pz,.075,0x090d18,g);
+  sphere(-.25+px,.46,-.65+pz,.035,0x347bd5,g);
+ }
+ sphere(-.04,.44,-.65,.045,0xfff0a0,g);
+ sphere(.18,.405,.05,.09,f.name==='Золотой телефон'?0xffef9b:0x9aa9b9,g).scale.set(1,.18,1);
+ block(0,.29,.94,.18,.04,.035,0x171c26,g);
+
+ if(f.name==='Кнопочный телефон'){
+  for(let row=0;row<3;row++){
+   for(let col=0;col<3;col++){
+    block((col-1)*.23,.423,-.15-row*.18,.16,.025,.12,0xc0c8ce,g);
+   }
+  }
+  block(0,.425,.48,.32,.025,.1,0x8795a2,g);
+ }
+
+ const stand=addMesh(new THREE.CylinderGeometry(.8,.8,.09,32),M(0x26364b),0,.02,0,g);
+ stand.scale.set(1,.5,1);
+ const ring=addMesh(new THREE.TorusGeometry(.67,.025,8,32),M(f.chance===1?0xffd700:f.color),0,.08,0,g);
+ ring.rotation.x=Math.PI/2;
+
+ if(f.chance<=6){
+  const glow=new THREE.PointLight(f.color,f.chance===1?2:1,4);
+  glow.position.set(0,1,0);
+  g.add(glow);
+ }
+
+ const sign=label(f.emoji+' '+f.name,'#ffffff');
+ sign.position.set(0,2.05,0);
+ sign.scale.set(3.6,.72,1);
+ g.add(sign);
+ return g;
+}
+
+// БАЗЫ — ВСЕ ПУСТЫЕ, КРОМЕ ТВОЕЙ
+const basePositions=[
+ {x:14,z:14,color:0x287bd4,name:'ТВОЯ БАЗА',mine:true},
+ {x:-14,z:14,color:0xd94e4e,name:'БАЗА 2'},
+ {x:14,z:-14,color:0x9b59d0,name:'БАЗА 3'},
+ {x:-14,z:-14,color:0x23a58d,name:'БАЗА 4'},
+ {x:0,z:27,color:0xe69b36,name:'БАЗА 5'},
+ {x:0,z:-27,color:0x4e91cf,name:'БАЗА 6'},
+ {x:27,z:0,color:0xc45c9b,name:'БАЗА 7'},
+ {x:-27,z:0,color:0x8caa43,name:'БАЗА 8'}
+];
+
+const bases=[];
+
+function makeBase(data,index){
+ const g=new THREE.Group();
+ scene.add(g);
+ g.position.set(data.x,0,data.z);
+
+ const c=M(data.color);
+ block(0,.05,0,10,.5,10,0x344c61,g);
+ block(0,.35,0,9.3,.12,9.3,0x8197a7,g);
+
+ block(0,1.4,-4.8,10,2.8,.35,c,g);
+ block(-4.8,1.4,0,.35,2.8,10,c,g);
+ block(4.8,1.4,0,.35,2.8,10,c,g);
+ block(-3.4,1.4,4.8,3.2,2.8,.35,c,g);
+ block(3.4,1.4,4.8,3.2,2.8,.35,c,g);
+
+ block(0,2.8,-4.8,10,.3,.35,0xf4ca58,g);
+ block(-4.8,2.8,0,.35,.3,10,0xf4ca58,g);
+ block(4.8,2.8,0,.35,.3,10,0xf4ca58,g);
+ block(-3.4,2.8,4.8,3.2,.3,.35,0xf4ca58,g);
+ block(3.4,2.8,4.8,3.2,.3,.35,0xf4ca58,g);
+
+ const roof=block(0,4.1,0,10,.3,10,0x31445b,g);
+ roof.material.transparent=true;
+ roof.material.opacity=.28;
+
+ const sign=label(data.name,data.mine?'#ffe27c':'#ffffff');
+ sign.position.set(0,5.3,-4.7);
+ g.add(sign);
+
+ const slots=[];
+ for(let i=0;i<9;i++){
+  const px=-3.2+(i%3)*3.2;
+  const pz=-2.8+Math.floor(i/3)*2.7;
+  const box=block(px,.57,pz,2.65,.9,2.05,0x9b7047,g);
+  const top=block(px,1.04,pz,2.72,.12,2.12,0xc99a60,g);
+  const tape=block(px,1.11,pz,.18,.025,2.08,0xf4d078,g);
+  const tape2=block(px,1.12,pz,2.7,.025,.14,0xf4d078,g);
+  const arrow=block(px,1.2,pz,.12,.025,.65,0xffe6a3,g);
+  slots.push({box,top,tape,tape2,arrow});
+ }
+
+ for(const side of [-1,1]){
+  const win=block(side*4.58,1.6,-2.5,.04,1.1,1.6,0x83d8ff,g);
+  win.material=M(0x83d8ff,.2,.2);
+  win.material.emissive=new THREE.Color(0x16466d);
+ }
+ block(0,3,-4.55,7,.08,.08,0xffdf79,g);
+
+ const gate=new THREE.Group();
+ g.add(gate);
+ block(0,1.35,4.8,3.1,2.5,.22,data.mine?0x287bd4:data.color,gate);
+ block(0,2.65,4.8,3.5,.18,.35,0xf4ca58,gate);
+ const gateLight=sphere(0,2.9,4.8,.18,0x70ff92,g);
+
+ bases.push({data,group:g,slots,gate,gateLight,phones:[],x:data.x,z:data.z});
+ return g;
+}
+
+basePositions.forEach(makeBase);
+const myBase=bases[0];
+
+// ФОНАРИ
+function lamp(x,z){
+ cylinder(x,1.8,z,.12,3.6,0x33465a);
+ sphere(x,3.7,z,.35,0xffed9b);
+ const light=new THREE.PointLight(0xffe6a3,1.2,9);
+ light.position.set(x,3.5,z);
+ scene.add(light);
+}
+for(let x=-16;x<=16;x+=8){
+ lamp(x,6);
+ lamp(x,-6);
+}
+
+// ИГРОВЫЕ ДАННЫЕ
+let money=500;
+let owned=[];
+let income=0;
+let conveyor=[];
+let carried=null;
+let baseLocked=false;
+let lockedUntil=0;
+
+function show(s){
+ const el=document.getElementById('status');
+ el.textContent=s;
+ el.classList.add('show');
+ clearTimeout(show.timer);
+ show.timer=setTimeout(()=>el.classList.remove('show'),2600);
+}
+function updateUI(){
+ income=owned.reduce((a,f)=>a+f.income,0);
+ document.getElementById('money').textContent='$'+Math.floor(money).toLocaleString('ru-RU');
+ document.getElementById('income').textContent='$'+income+'/s';
+}
+
+// ПОЛОЖЕНИЕ ТЕЛЕФОНА НА ПЛОЩАДКЕ
+function addToBase(f,index,base){
+ const g=phoneModel(f);
+ const col=index%3,row=Math.floor(index/3);
+ g.position.set(-3.2+col*3.2,1.2,-2.8+row*2.7);
+ g.scale.set(.85,.85,.85);
+ base.group.add(g);
+ const slot=base.slots[index];
+ if(slot){
+  slot.box.visible=false;
+  slot.top.visible=false;
+  slot.tape.visible=false;
+  slot.tape2.visible=false;
+  slot.arrow.visible=false;
+ }
+ return g;
+}
+
+// КОНВЕЙЕР
+function spawn(){
+ const f=randomPhone();
+ const model=phoneModel(f);
+ model.position.set(-14,.8,0);
+ scene.add(model);
+ conveyor.push({f,model});
+}
+for(let i=0;i<6;i++){
+ spawn();
+ conveyor[i].model.position.x=-12+i*4.5;
+}
+
+// ИГРОК
+const player=new THREE.Group();
+scene.add(player);
+addMesh(new THREE.CapsuleGeometry(.46,.85,8,16),M(0x2879e9,.45),0,1,0,player);
+sphere(0,1.95,0,.39,0xffd0a2,player);
+for(const x of [-.14,.14])sphere(x,2,.33,.045,0x171717,player);
+block(0,1.05,-.48,.65,.75,.3,0x173e79,player);
+player.position.set(14,0,20);
+
+// ОНЛАЙН: МОДЕЛИ ДРУГИХ ИГРОКОВ
+function createRemotePlayer(data){
+ const g=new THREE.Group();
+ const body=addMesh(new THREE.CapsuleGeometry(.46,.85,8,16),M(data.color||0xe34b4b,.45),0,1,0,g);
+ sphere(0,1.95,0,.39,0xffd0a2,g);
+ for(const x of [-.14,.14])sphere(x,2,.33,.045,0x171717,g);
+ block(0,1.05,-.48,.65,.75,.3,0x642c39,g);
+ const name=label(data.name||'ИГРОК','#ffffff');
+ name.position.set(0,2.9,0);
+ name.scale.set(2.8,.7,1);
+ g.add(name);
+ scene.add(g);
+ return {group:g,targetX:data.x||0,targetZ:data.z||0,targetRot:data.rot||0};
+}
+
+function updateRemotePlayers(snapshot){
+ const onlineList=snapshot.val()||{};
+ let count=0;
+ const present=new Set();
+
+ for(const [uid,data] of Object.entries(onlineList)){
+  if(uid===playerUid)continue;
+  if(!data||typeof data.x!=='number'||typeof data.z!=='number')continue;
+  present.add(uid);
+  count++;
+
+  let remote=remotePlayers.get(uid);
+  if(!remote){
+   remote=createRemotePlayer(data);
+   remote.group.position.set(data.x,0,data.z);
+   remotePlayers.set(uid,remote);
+  }
+  remote.targetX=data.x;
+  remote.targetZ=data.z;
+  remote.targetRot=data.rot||0;
+ }
+
+ for(const [uid,remote] of remotePlayers){
+  if(!present.has(uid)){
+   scene.remove(remote.group);
+   remotePlayers.delete(uid);
+  }
+ }
+ document.getElementById('online').textContent='🟢 '+(count+1);
+}
+
+// ПОДКЛЮЧЕНИЕ К FIREBASE
+async function connectOnline(){
+ try{
+  const app=initializeApp(firebaseConfig);
+  auth=getAuth(app);
+  db=getDatabase(app);
+
+  let user=auth.currentUser;
+  if(!user){
+   const result=await signInAnonymously(auth);
+   user=result.user;
+  }
+  playerUid=user.uid;
+  playerRef=ref(db,'rooms/main/players/'+playerUid);
+
+  await onDisconnect(playerRef).remove();
+
+  await set(playerRef,{
+   name:'Игрок-'+playerUid.slice(-4),
+   x:player.position.x,
+   z:player.position.z,
+   rot:player.rotation.y,
+   color:0x2879e9,
+   online:true,
+   updatedAt:Date.now()
+  });
+
+  onValue(ref(db,'rooms/main/players'),updateRemotePlayers,error=>{
+   console.error(error);
+   show('Ошибка получения игроков');
+  });
+
+  onlineReady=true;
+  document.getElementById('loading').style.display='none';
+  show('🟢 Ты подключён к онлайн-миру!');
+ }catch(error){
+  console.error('Firebase:',error);
+  document.getElementById('loading').innerHTML=
+   '📱 STEAL A <span>PHONE</span><br><small style="font-size:13px;color:#ffaaaa">Не удалось подключиться к онлайну.<br>Проверь Anonymous и правила базы данных.<br>Код: '+(error.code||'ошибка')+'</small>';
+  show('Ошибка подключения к Firebase');
+ }
+}
+
+// БАЗЫ
+function distanceToBase(base,x=player.position.x,z=player.position.z){
+ return Math.hypot(x-base.x,z-base.z);
+}
+function nearestBase(){
+ let found=null,dist=Infinity;
+ for(const base of bases){
+  const d=distanceToBase(base);
+  if(d<dist){dist=d;found=base}
+ }
+ return {base:found,dist};
+}
+
+// ПРОВЕРКА СТЕН И ВОРОТ
+function collidesWithBases(x,z){
+ for(const base of bases){
+  const lx=x-base.x,lz=z-base.z;
+  if(Math.abs(lx)>5.2||Math.abs(lz)>5.2)continue;
+  if(Math.abs(lz+4.8)<.55&&Math.abs(lx)<5)return true;
+  if(Math.abs(lx-4.8)<.55&&Math.abs(lz)<5)return true;
+  if(Math.abs(lx+4.8)<.55&&Math.abs(lz)<5)return true;
+  if(Math.abs(lz-4.8)<.55){
+   const inGate=Math.abs(lx)<1.65;
+   const locked=base===myBase&&baseLocked&&Date.now()<lockedUntil;
+   if(!inGate||locked)return true;
+  }
+ }
+ return false;
+}
+
+// ПОКУПКА
+function buy(){
+ if(carried){show('Сначала доставь телефон на базу!');return}
+ if(owned.length>=9){show('На базе нет свободных мест!');return}
+ let nearest=null,d=999;
+ for(const item of conveyor){
+  const dist=player.position.distanceTo(item.model.position);
+  if(dist<d){d=dist;nearest=item}
+ }
+ if(!nearest||d>5){show('Подойди ближе к конвейеру!');return}
+ if(money<nearest.f.cost){show('Нужно $'+nearest.f.cost);return}
+ money-=nearest.f.cost;
+ owned.push({...nearest.f});
+ addToBase(nearest.f,owned.length-1,myBase);
+ scene.remove(nearest.model);
+ conveyor=conveyor.filter(x=>x!==nearest);
+ show('Куплено: '+nearest.f.emoji+' '+nearest.f.name);
+ updateUI();
+}
+
+// ВЗЯТЬ
+function take(){
+ if(carried){
+  if(distanceToBase(myBase)<8){
+   if(owned.length>=9){show('Нет свободных площадок!');return}
+   owned.push({...carried.f});
+   addToBase(carried.f,owned.length-1,myBase);
+   scene.remove(carried.model);
+   carried=null;
+   show('Телефон доставлен на базу!');
+   updateUI();
+  }else show('Вернись на свою базу!');
+  return;
+ }
+ const nearby=nearestBase();
+ if(nearby.base===myBase){show('Это твоя база!');return}
+ if(nearby.dist>9){show('Подойди к другой базе!');return}
+ show('Эта база пустая! Телефоны появляются на конвейере.');
+}
+
+function lock(){
+ if(baseLocked&&Date.now()<lockedUntil){show('Защита уже активна!');return}
+ if(money<100){show('Нужно $100 для защиты');return}
+ money-=100;
+ baseLocked=true;
+ lockedUntil=Date.now()+20000;
+ myBase.gate.visible=true;
+ myBase.gateLight.material=M(0xff4c4c);
+ show('🔒 Ворота закрыты на 20 секунд!');
+ updateUI();
+}
+
+document.getElementById('buy').onclick=buy;
+document.getElementById('take').onclick=take;
+document.getElementById('lock').onclick=lock;
+
+// УПРАВЛЕНИЕ
+const keys={};
+addEventListener('keydown',e=>{
+ keys[e.key.toLowerCase()]=true;
+ if(e.key.toLowerCase()==='e')buy();
+ if(e.key.toLowerCase()==='f')take();
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+
+const joy=document.getElementById('joy');
+const stick=document.getElementById('stick');
+let joyOn=false;
+let move={x:0,y:0};
+
+function joyMove(e){
+ const r=joy.getBoundingClientRect();
+ let dx=e.clientX-r.left-r.width/2;
+ let dy=e.clientY-r.top-r.height/2;
+ const l=Math.hypot(dx,dy),max=42;
+ if(l>max){dx=dx/l*max;dy=dy/l*max}
+ move.x=dx/max;
+ move.y=dy/max;
+ stick.style.transform=`translate(${dx}px,${dy}px)`;
+}
+joy.addEventListener('pointerdown',e=>{
+ joyOn=true;
+ joy.setPointerCapture(e.pointerId);
+ joyMove(e);
+});
+joy.addEventListener('pointermove',e=>{
+ if(joyOn)joyMove(e);
+});
+function joyEnd(){
+ joyOn=false;
+ move={x:0,y:0};
+ stick.style.transform='translate(0,0)';
+}
+joy.addEventListener('pointerup',joyEnd);
+joy.addEventListener('pointercancel',joyEnd);
+
+// ИГРОВОЙ ЦИКЛ
+const clock=new THREE.Clock();
+let spawnTimer=0;
+let cameraInitialized=false;
+
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.04);
+
+ let dx=move.x,dz=move.y;
+ if(keys.w||keys.arrowup)dz-=1;
+ if(keys.s||keys.arrowdown)dz+=1;
+ if(keys.a||keys.arrowleft)dx-=1;
+ if(keys.d||keys.arrowright)dx+=1;
+
+ const l=Math.hypot(dx,dz);
+ if(l>1){dx/=l;dz/=l}
+
+ const speed=8;
+ const nextX=THREE.MathUtils.clamp(player.position.x+dx*speed*dt,-35,35);
+ const nextZ=THREE.MathUtils.clamp(player.position.z+dz*speed*dt,-35,35);
+
+ if(!collidesWithBases(nextX,player.position.z))player.position.x=nextX;
+ if(!collidesWithBases(player.position.x,nextZ))player.position.z=nextZ;
+
+ if(Math.abs(dx)+Math.abs(dz)>.05){
+  player.rotation.y=Math.atan2(dx,dz);
+  player.position.y=Math.abs(Math.sin(performance.now()*.012))*.08;
+ }else player.position.y=0;
+
+ if(carried){
+  carried.model.position.copy(player.position);
+  carried.model.position.y=2.8;
+  carried.model.position.x+=Math.sin(player.rotation.y)*.5;
+  carried.model.rotation.y=player.rotation.y;
+ }
+
+ spawnTimer+=dt;
+ if(spawnTimer>3.1&&conveyor.length<8){
+  spawnTimer=0;
+  spawn();
+ }
+
+ for(const item of [...conveyor]){
+  item.model.position.x+=3.1*dt;
+  item.model.rotation.y+=dt*.6;
+  if(item.model.position.x>15){
+   scene.remove(item.model);
+   conveyor=conveyor.filter(x=>x!==item);
+  }
+ }
+
+ for(const line of beltLines){
+  line.position.x+=dt*3.1;
+  if(line.position.x>14)line.position.x=-14;
+ }
+
+ if(baseLocked&&Date.now()>lockedUntil){
+  baseLocked=false;
+  myBase.gateLight.material=M(0x70ff92);
+  show('Защита базы закончилась');
+ }
+
+ money+=income*dt;
+ updateUI();
+
+ // ПЛАВНОЕ ДВИЖЕНИЕ ДРУГИХ ИГРОКОВ
+ for(const remote of remotePlayers.values()){
+  remote.group.position.x+=(remote.targetX-remote.group.position.x)*Math.min(1,dt*12);
+  remote.group.position.z+=(remote.targetZ-remote.group.position.z)*Math.min(1,dt*12);
+  let rotDiff=remote.targetRot-remote.group.rotation.y;
+  while(rotDiff>Math.PI)rotDiff-=Math.PI*2;
+  while(rotDiff< -Math.PI)rotDiff+=Math.PI*2;
+  remote.group.rotation.y+=rotDiff*Math.min(1,dt*12);
+ }
+
+ // ОТПРАВКА ПОЗИЦИИ В FIREBASE — 8 РАЗ В СЕКУНДУ
+ if(onlineReady&&playerRef){
+  networkTimer+=dt;
+  if(networkTimer>=.12){
+   networkTimer=0;
+   set(playerRef,{
+    name:'Игрок-'+playerUid.slice(-4),
+    x:player.position.x,
+    z:player.position.z,
+    rot:player.rotation.y,
+    color:0x2879e9,
+    online:true,
+    updatedAt:Date.now()
+   }).catch(error=>console.error('Не удалось отправить позицию:',error));
+  }
+ }
+
+ const desired=new THREE.Vector3(
+  player.position.x+4.5,
+  7.5,
+  player.position.z+8.5
+ );
+
+ if(!cameraInitialized){
+  camera.position.copy(desired);
+  cameraInitialized=true;
+ }else camera.position.lerp(desired,.12);
+
+ camera.lookAt(player.position.x,1.15,player.position.z-1.5);
+
+ for(const cloud of clouds){
+  cloud.position.x+=dt*.12;
+  if(cloud.position.x>55)cloud.position.x=-55;
+ }
+
+ if(baseLocked){
+  myBase.gateLight.scale.setScalar(1+Math.sin(performance.now()*.01)*.15);
+ }
+
+ renderer.render(scene,camera);
+}
+animate();
+
+updateUI();
+connectOnline();
+
+addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+
+// УБИРАЕМ ИГРОКА ИЗ ОНЛАЙНА ПРИ ЗАКРЫТИИ СТРАНИЦЫ
+addEventListener('pagehide',()=>{
+ if(playerRef&&onlineReady)remove(playerRef).catch(()=>{});
+});
+</script>
+</body>
+</html>
