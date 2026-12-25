@@ -69,7 +69,9 @@ import * as THREE from 'three';
 
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,signInAnonymously} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {getDatabase,ref,set,onValue,onDisconnect,remove} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
+import {
+ getDatabase,ref,set,onValue,onDisconnect,remove,runTransaction
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js';
 
 // FIREBASE — ТВОЙ ПРОЕКТ STEAL AN EGG
 const firebaseConfig={
@@ -87,9 +89,14 @@ let db=null;
 let auth=null;
 let playerUid=null;
 let playerRef=null;
+let ownerRef=null;
 let onlineReady=false;
 let networkTimer=0;
 let remotePlayers=new Map();
+let myBase=null;
+let myBaseIndex=-1;
+let myPlayerNumber=0;
+let leaving=false;
 
 const scene=new THREE.Scene();
 scene.background=new THREE.Color(0x9bd8ff);
@@ -360,16 +367,16 @@ function phoneModel(f){
  return g;
 }
 
-// БАЗЫ — ВСЕ ПУСТЫЕ, КРОМЕ ТВОЕЙ
+// ВОСЕМЬ БАЗ
 const basePositions=[
- {x:14,z:14,color:0x287bd4,name:'ТВОЯ БАЗА',mine:true},
- {x:-14,z:14,color:0xd94e4e,name:'БАЗА 2'},
- {x:14,z:-14,color:0x9b59d0,name:'БАЗА 3'},
- {x:-14,z:-14,color:0x23a58d,name:'БАЗА 4'},
- {x:0,z:27,color:0xe69b36,name:'БАЗА 5'},
- {x:0,z:-27,color:0x4e91cf,name:'БАЗА 6'},
- {x:27,z:0,color:0xc45c9b,name:'БАЗА 7'},
- {x:-27,z:0,color:0x8caa43,name:'БАЗА 8'}
+ {x:14,z:14,color:0x287bd4},
+ {x:-14,z:14,color:0xd94e4e},
+ {x:14,z:-14,color:0x9b59d0},
+ {x:-14,z:-14,color:0x23a58d},
+ {x:0,z:27,color:0xe69b36},
+ {x:0,z:-27,color:0x4e91cf},
+ {x:27,z:0,color:0xc45c9b},
+ {x:-27,z:0,color:0x8caa43}
 ];
 
 const bases=[];
@@ -399,9 +406,14 @@ function makeBase(data,index){
  roof.material.transparent=true;
  roof.material.opacity=.28;
 
- const sign=label(data.name,data.mine?'#ffe27c':'#ffffff');
+ const sign=label('БАЗА '+(index+1),'#ffe27c');
  sign.position.set(0,5.3,-4.7);
  g.add(sign);
+
+ const ownerLabel=label('СВОБОДНА','#75ff9a');
+ ownerLabel.position.set(0,6.5,-4.7);
+ ownerLabel.scale.set(3.7,.85,1);
+ g.add(ownerLabel);
 
  const slots=[];
  for(let i=0;i<9;i++){
@@ -424,16 +436,20 @@ function makeBase(data,index){
 
  const gate=new THREE.Group();
  g.add(gate);
- block(0,1.35,4.8,3.1,2.5,.22,data.mine?0x287bd4:data.color,gate);
+ block(0,1.35,4.8,3.1,2.5,.22,data.color,gate);
  block(0,2.65,4.8,3.5,.18,.35,0xf4ca58,gate);
  const gateLight=sphere(0,2.9,4.8,.18,0x70ff92,g);
 
- bases.push({data,group:g,slots,gate,gateLight,phones:[],x:data.x,z:data.z});
+ const base={
+  data,group:g,slots,gate,gateLight,ownerLabel,
+  ownerUid:null,ownerName:null,phones:[],
+  x:data.x,z:data.z,index
+ };
+ bases.push(base);
  return g;
 }
 
 basePositions.forEach(makeBase);
-const myBase=bases[0];
 
 // ФОНАРИ
 function lamp(x,z){
@@ -464,6 +480,7 @@ function show(s){
  clearTimeout(show.timer);
  show.timer=setTimeout(()=>el.classList.remove('show'),2600);
 }
+
 function updateUI(){
  income=owned.reduce((a,f)=>a+f.income,0);
  document.getElementById('money').textContent='$'+Math.floor(money).toLocaleString('ru-RU');
@@ -508,12 +525,12 @@ addMesh(new THREE.CapsuleGeometry(.46,.85,8,16),M(0x2879e9,.45),0,1,0,player);
 sphere(0,1.95,0,.39,0xffd0a2,player);
 for(const x of [-.14,.14])sphere(x,2,.33,.045,0x171717,player);
 block(0,1.05,-.48,.65,.75,.3,0x173e79,player);
-player.position.set(14,0,20);
+player.position.set(0,0,0);
 
 // ОНЛАЙН: МОДЕЛИ ДРУГИХ ИГРОКОВ
 function createRemotePlayer(data){
  const g=new THREE.Group();
- const body=addMesh(new THREE.CapsuleGeometry(.46,.85,8,16),M(data.color||0xe34b4b,.45),0,1,0,g);
+ addMesh(new THREE.CapsuleGeometry(.46,.85,8,16),M(data.color||0xe34b4b,.45),0,1,0,g);
  sphere(0,1.95,0,.39,0xffd0a2,g);
  for(const x of [-.14,.14])sphere(x,2,.33,.045,0x171717,g);
  block(0,1.05,-.48,.65,.75,.3,0x642c39,g);
@@ -522,13 +539,64 @@ function createRemotePlayer(data){
  name.scale.set(2.8,.7,1);
  g.add(name);
  scene.add(g);
- return {group:g,targetX:data.x||0,targetZ:data.z||0,targetRot:data.rot||0};
+ return {
+  group:g,
+  targetX:data.x||0,
+  targetZ:data.z||0,
+  targetRot:data.rot||0
+ };
+}
+
+// ОБНОВЛЕНИЕ ВЛАДЕЛЬЦЕВ БАЗ
+function updateBaseOwners(onlineList){
+ for(const base of bases){
+  base.ownerUid=null;
+  base.ownerName=null;
+  base.ownerLabel.material.map.dispose();
+  base.ownerLabel.material.map=null;
+  base.ownerLabel.material.needsUpdate=true;
+  base.ownerLabel.material.map=makeLabelTexture('СВОБОДНА','#75ff9a');
+  base.ownerLabel.material.needsUpdate=true;
+ }
+
+ for(const [uid,data] of Object.entries(onlineList)){
+  if(!data||!Number.isInteger(data.baseIndex))continue;
+  const base=bases[data.baseIndex];
+  if(!base)continue;
+
+  base.ownerUid=uid;
+  base.ownerName=data.name||('Игрок '+(data.baseIndex+1));
+
+  base.ownerLabel.material.map.dispose();
+  base.ownerLabel.material.map=makeLabelTexture('👤 '+base.ownerName,'#ffffff');
+  base.ownerLabel.material.needsUpdate=true;
+ }
+}
+
+function makeLabelTexture(text,color){
+ const c=document.createElement('canvas');
+ c.width=512;c.height=128;
+ const ctx=c.getContext('2d');
+ ctx.fillStyle='rgba(12,24,43,.94)';
+ ctx.beginPath();
+ ctx.roundRect(5,5,502,118,22);
+ ctx.fill();
+ ctx.fillStyle=color;
+ ctx.font='bold 42px Arial';
+ ctx.textAlign='center';
+ ctx.textBaseline='middle';
+ ctx.fillText(text,256,64);
+ const texture=new THREE.CanvasTexture(c);
+ texture.colorSpace=THREE.SRGBColorSpace;
+ return texture;
 }
 
 function updateRemotePlayers(snapshot){
  const onlineList=snapshot.val()||{};
  let count=0;
  const present=new Set();
+
+ updateBaseOwners(onlineList);
 
  for(const [uid,data] of Object.entries(onlineList)){
   if(uid===playerUid)continue;
@@ -556,6 +624,75 @@ function updateRemotePlayers(snapshot){
  document.getElementById('online').textContent='🟢 '+(count+1);
 }
 
+// ОСВОБОЖДЕНИЕ СВОЕЙ БАЗЫ
+async function releaseMyBase(){
+ if(!db||!playerUid||myBaseIndex<0)return;
+
+ try{
+  const slotRef=ref(db,'rooms/main/baseOwners/'+myBaseIndex);
+  await runTransaction(slotRef,current=>{
+   if(current===playerUid)return null;
+   return;
+  });
+ }catch(error){
+  console.warn('Не удалось освободить базу:',error);
+ }
+}
+
+// ПОЛУЧЕНИЕ СВОБОДНОЙ БАЗЫ
+async function claimBase(){
+ const ownersRef=ref(db,'rooms/main/baseOwners');
+
+ const result=await runTransaction(ownersRef,current=>{
+  const owners=current||{};
+
+  // Ищем первую свободную базу
+  for(let i=0;i<basePositions.length;i++){
+   const key=String(i);
+   if(!owners[key]){
+    owners[key]=playerUid;
+    return owners;
+   }
+  }
+
+  // Все базы заняты
+  return;
+ });
+
+ if(!result.committed){
+  throw new Error('Все 8 баз уже заняты');
+ }
+
+ const owners=result.snapshot.val()||{};
+ let found=-1;
+
+ for(let i=0;i<basePositions.length;i++){
+  if(owners[String(i)]===playerUid){
+   found=i;
+   break;
+  }
+ }
+
+ if(found<0)throw new Error('Не удалось определить номер базы');
+
+ myBaseIndex=found;
+ myPlayerNumber=found+1;
+ myBase=bases[found];
+
+ // Настраиваем автоматическое освобождение при отключении
+ ownerRef=ref(db,'rooms/main/baseOwners/'+found);
+ await onDisconnect(ownerRef).remove();
+
+ // Ставим игрока возле его базы
+ player.position.set(
+  myBase.x,
+  0,
+  THREE.MathUtils.clamp(myBase.z+7,-35,35)
+ );
+
+ return found;
+}
+
 // ПОДКЛЮЧЕНИЕ К FIREBASE
 async function connectOnline(){
  try{
@@ -569,20 +706,30 @@ async function connectOnline(){
    user=result.user;
   }
   playerUid=user.uid;
+
+  // Сначала занимаем свободную базу
+  await claimBase();
+
   playerRef=ref(db,'rooms/main/players/'+playerUid);
 
+  // Firebase удалит игрока при потере соединения
   await onDisconnect(playerRef).remove();
 
-  await set(playerRef,{
-   name:'Игрок-'+playerUid.slice(-4),
+  const playerData={
+   name:'Игрок '+myPlayerNumber,
+   number:myPlayerNumber,
+   baseIndex:myBaseIndex,
    x:player.position.x,
    z:player.position.z,
    rot:player.rotation.y,
    color:0x2879e9,
    online:true,
    updatedAt:Date.now()
-  });
+  };
 
+  await set(playerRef,playerData);
+
+  // Слушаем всех игроков
   onValue(ref(db,'rooms/main/players'),updateRemotePlayers,error=>{
    console.error(error);
    show('Ошибка получения игроков');
@@ -590,17 +737,30 @@ async function connectOnline(){
 
   onlineReady=true;
   document.getElementById('loading').style.display='none';
-  show('🟢 Ты подключён к онлайн-миру!');
+  show('🟢 Ты Игрок '+myPlayerNumber+' — База '+(myBaseIndex+1));
  }catch(error){
   console.error('Firebase:',error);
+
+  // Если база успела заняться, но подключение не завершилось,
+  // пробуем освободить её
+  await releaseMyBase();
+
+  let message='Не удалось подключиться к онлайну.';
+  if(error.message==='Все 8 баз уже заняты'){
+   message='Все 8 баз заняты. Попробуй позже.';
+  }else if(error.code==='PERMISSION_DENIED'){
+   message='Firebase запретил доступ. Проверь правила базы данных.';
+  }
+
   document.getElementById('loading').innerHTML=
-   '📱 STEAL A <span>PHONE</span><br><small style="font-size:13px;color:#ffaaaa">Не удалось подключиться к онлайну.<br>Проверь Anonymous и правила базы данных.<br>Код: '+(error.code||'ошибка')+'</small>';
+   '📱 STEAL A <span>PHONE</span><br><small style="font-size:13px;color:#ffaaaa">'+message+'<br>Код: '+(error.code||error.message||'ошибка')+'</small>';
   show('Ошибка подключения к Firebase');
  }
 }
 
 // БАЗЫ
 function distanceToBase(base,x=player.position.x,z=player.position.z){
+ if(!base)return Infinity;
  return Math.hypot(x-base.x,z-base.z);
 }
 function nearestBase(){
@@ -631,6 +791,7 @@ function collidesWithBases(x,z){
 
 // ПОКУПКА
 function buy(){
+ if(!myBase){show('Подожди подключения к базе!');return}
  if(carried){show('Сначала доставь телефон на базу!');return}
  if(owned.length>=9){show('На базе нет свободных мест!');return}
  let nearest=null,d=999;
@@ -651,6 +812,7 @@ function buy(){
 
 // ВЗЯТЬ
 function take(){
+ if(!myBase){show('Подожди подключения к базе!');return}
  if(carried){
   if(distanceToBase(myBase)<8){
    if(owned.length>=9){show('Нет свободных площадок!');return}
@@ -670,6 +832,7 @@ function take(){
 }
 
 function lock(){
+ if(!myBase){show('Подожди подключения к базе!');return}
  if(baseLocked&&Date.now()<lockedUntil){show('Защита уже активна!');return}
  if(money<100){show('Нужно $100 для защиты');return}
  money-=100;
@@ -784,7 +947,9 @@ function animate(){
 
  if(baseLocked&&Date.now()>lockedUntil){
   baseLocked=false;
-  myBase.gateLight.material=M(0x70ff92);
+  if(myBase){
+   myBase.gateLight.material=M(0x70ff92);
+  }
   show('Защита базы закончилась');
  }
 
@@ -807,7 +972,9 @@ function animate(){
   if(networkTimer>=.12){
    networkTimer=0;
    set(playerRef,{
-    name:'Игрок-'+playerUid.slice(-4),
+    name:'Игрок '+myPlayerNumber,
+    number:myPlayerNumber,
+    baseIndex:myBaseIndex,
     x:player.position.x,
     z:player.position.z,
     rot:player.rotation.y,
@@ -836,7 +1003,7 @@ function animate(){
   if(cloud.position.x>55)cloud.position.x=-55;
  }
 
- if(baseLocked){
+ if(baseLocked&&myBase){
   myBase.gateLight.scale.setScalar(1+Math.sin(performance.now()*.01)*.15);
  }
 
@@ -853,10 +1020,19 @@ addEventListener('resize',()=>{
  renderer.setSize(innerWidth,innerHeight);
 });
 
-// УБИРАЕМ ИГРОКА ИЗ ОНЛАЙНА ПРИ ЗАКРЫТИИ СТРАНИЦЫ
+// УБИРАЕМ ИГРОКА И ОСВОБОЖДАЕМ БАЗУ ПРИ ЗАКРЫТИИ СТРАНИЦЫ
 addEventListener('pagehide',()=>{
- if(playerRef&&onlineReady)remove(playerRef).catch(()=>{});
+ if(leaving)return;
+ leaving=true;
+
+ if(playerRef){
+  remove(playerRef).catch(()=>{});
+ }
+ if(ownerRef){
+  remove(ownerRef).catch(()=>{});
+ }
 });
+
 </script>
 </body>
 </html>
